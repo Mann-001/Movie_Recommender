@@ -45,14 +45,44 @@ This system uses a **Content-Based Filtering** approach. Instead of looking at u
 * **API Integration:** Requests (TMDB API)
 * **Deployment:** Render (with GitHub integration)
 * **Compression:** Python `bz2` (for large Pickle file handling)
+* **Caching:** Streamlit `cache_resource` / `cache_data` (data loaded once, posters cached for 24h)
 
 ---
 
-##  Run It Locally
+## Run It Locally
 
-If you want to clone this repository and run it on your own machine:
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/Mann-001/Movie_Recommender.git
+   cd Movie_Recommender
+   ```
+2. **Install the dependencies**
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. **Add your TMDB API key** (free from [themoviedb.org](https://www.themoviedb.org/settings/api)). Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and paste your key, or set an environment variable:
+   ```bash
+   export TMDB_API_KEY=your_key_here
+   ```
+   Without a key the app still recommends movies; it just shows placeholder posters.
+4. **Start the app**
+   ```bash
+   streamlit run app.py
+   ```
 
-**. Clone the repository:**
-```bash
-git clone [https://github.com/Mann-001/Movie_Recommender.git](https://github.com/Mann-001/Movie_Recommender.git)
-cd Movie_Recommender
+On Render, add `TMDB_API_KEY` under **Environment → Environment Variables**.
+
+---
+
+## Possible Improvements
+
+* Replace Bag of Words with **TF-IDF**, so words that appear in almost every movie count for less.
+* Use **lemmatization** instead of stemming for cleaner root words.
+* Add **collaborative filtering** (user ratings) for more varied, less obvious recommendations.
+* Evaluate quality with a simple metric, e.g. genre overlap of the top-5 results (precision@5).
+
+---
+
+## Dataset
+
+[TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata) (Kaggle): `tmdb_5000_movies.csv` and `tmdb_5000_credits.csv`.

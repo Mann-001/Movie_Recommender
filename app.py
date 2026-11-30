@@ -1,87 +1,81 @@
-import streamlit as st
-import pickle
-import requests
 import bz2
+import os
+import pickle
 
-def fetch_poster(movie_id):
-    url = 'https://api.themoviedb.org/3/movie/{}?api_key=f9441f158f659246832a69e9575ee441&language=en-US'.format(movie_id)
+import requests
+import streamlit as st
 
-    # Disguise the request as coming from a standard web browser
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36'
-    }
+TMDB_URL = "https://api.themoviedb.org/3/movie/{}"
+POSTER_BASE = "https://image.tmdb.org/t/p/w500/"
+PLACEHOLDER = "https://placehold.co/500x750?text=No+Poster"
 
+
+def get_api_key():
+    """Read the TMDB key from Streamlit secrets or an environment variable.
+    The key is never stored in the code."""
     try:
-        # Added headers and a 5-second timeout
-        response = requests.get(url, headers=headers, timeout=5)
-        response.raise_for_status() # Will raise an error for 404, 401, etc.
-        data = response.json()
+        return st.secrets["TMDB_API_KEY"]
+    except Exception:
+        return os.environ.get("TMDB_API_KEY")
 
-        if 'poster_path' in data and data['poster_path']:
-            return "https://image.tmdb.org/t/p/w500/" + data['poster_path']
-        else:
-            return "https://via.placeholder.com/500x750?text=No+Poster"
 
+@st.cache_resource
+def load_data():
+    """Load the movies table and the compressed similarity matrix once per server."""
+    with open("movies.pkl", "rb") as f:
+        movies = pickle.load(f)
+    with bz2.BZ2File("similarity.pkl.bz2", "rb") as f:
+        similarity = pickle.load(f)
+    return movies, similarity
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def fetch_poster(movie_id):
+    """Return the poster URL for a TMDB movie id, or a placeholder on any failure."""
+    api_key = get_api_key()
+    if not api_key:
+        return PLACEHOLDER
+    try:
+        response = requests.get(
+            TMDB_URL.format(movie_id),
+            params={"api_key": api_key, "language": "en-US"},
+            timeout=5,
+        )
+        response.raise_for_status()
+        poster_path = response.json().get("poster_path")
+        return POSTER_BASE + poster_path if poster_path else PLACEHOLDER
     except requests.exceptions.RequestException as e:
-        # If the connection drops, return a placeholder instead of crashing the whole app
         print(f"Error fetching poster for {movie_id}: {e}")
-        return "https://via.placeholder.com/500x750?text=Connection+Error"
+        return PLACEHOLDER
 
 
-# 1. Load the movies DataFrame and the COMPRESSED similarity matrix
-movies = pickle.load(open('movies.pkl', 'rb'))
-similarity = pickle.load(bz2.BZ2File('similarity.pkl.bz2', 'rb'))
-
-
-def recommend(movie):
-    movie_index = movies[movies['title'] == movie].index[0]
+def recommend(movie, movies, similarity, k=5):
+    """Return the k movies with the highest cosine similarity to the selected one."""
+    movie_index = movies[movies["title"] == movie].index[0]
     distances = similarity[movie_index]
-    movies_lists = sorted(list(enumerate(distances)), reverse=True, key=lambda x: x[1])[1:6]
+    # Skip position 0: the most similar movie is always the movie itself.
+    top_matches = sorted(enumerate(distances), reverse=True, key=lambda x: x[1])[1 : k + 1]
 
-    recommended_movies = []
-    recommended_movies_posters = []
-
-    for i in movies_lists:
-        # FIXED: Changed from .movie_id to .id (or change to ['movie_id'] depending on your pickle file)
-        # If your column is named 'movie_id', use: movie_id = movies.iloc[i[0]]['movie_id']
-        movie_id = movies.iloc[i[0]].id
-
-        recommended_movies.append(movies.iloc[i[0]].title)
-        recommended_movies_posters.append(fetch_poster(movie_id))
-
-    return recommended_movies, recommended_movies_posters
+    names, posters = [], []
+    for idx, _score in top_matches:
+        row = movies.iloc[idx]
+        names.append(row["title"])
+        posters.append(fetch_poster(row["id"]))
+    return names, posters
 
 
-st.title('Movie Recommender System')
+st.title("Movie Recommender System")
 
-# 2. Create the list of titles just for the selectbox dropdown
-movie_titles = movies['title'].values.tolist()
+movies, similarity = load_data()
 
-selected_movie_name = st.selectbox(
-    "Select a movie you like:",
-    movie_titles
-)
+if not get_api_key():
+    st.info("Posters are disabled: no TMDB_API_KEY is set. Recommendations still work.")
+
+selected_movie_name = st.selectbox("Select a movie you like:", movies["title"].values)
 
 if st.button("Recommend"):
-    names, posters = recommend(selected_movie_name)
-
-    col1, col2, col3, col4, col5 = st.columns(5)
-    with col1:
-        st.text(names[0])
-        st.image(posters[0])
-
-    with col2:
-        st.text(names[1])
-        st.image(posters[1])
-
-    with col3:
-        st.text(names[2])
-        st.image(posters[2])
-
-    with col4:
-        st.text(names[3])
-        st.image(posters[3])
-
-    with col5:
-        st.text(names[4])
-        st.image(posters[4])
+    names, posters = recommend(selected_movie_name, movies, similarity)
+    for col, name, poster in zip(st.columns(len(names)), names, posters):
+        with col:
+            st.text(name)
+            st.image(poster)
